@@ -1,0 +1,65 @@
+diff --git a/core/jni/fd_utils.cpp b/core/jni/fd_utils.cpp
+index 8ba2559e..9e5fb48c 100644
+--- a/core/jni/fd_utils.cpp
++++ b/core/jni/fd_utils.cpp
+@@ -48,6 +48,7 @@ static const char* kPathWhitelist[] = {
+   "/dev/urandom",
+   "/dev/ion",
+   "/dev/dri/renderD129", // Fixes b/31172436
++  "/dev/mem",
+ };
+ 
+ static const char kFdPath[] = "/proc/self/fd";
+@@ -73,6 +74,11 @@ bool FileDescriptorWhitelist::IsAllowed(const std::string& path) const {
+       return true;
+   }
+ 
++  // NVIDIA Tegra K1 graphics/nvmap device nodes.
++  if (android::base::StartsWith(path, "/dev/nv") || path == "/dev/knvmap") {
++    return true;
++  }
++
+   // Framework jars are allowed.
+   static const char* kFrameworksPrefix = "/system/framework/";
+   static const char* kJarSuffix = ".jar";
+@@ -228,6 +234,16 @@ FileDescriptorInfo* FileDescriptorInfo::CreateFromFd(int fd, fail_fn_t fail_fn)
+   // communicate with the child processes across forks but those should have been
+   // added to the redirection exemption list.
+   if (!S_ISCHR(f_stat.st_mode) && !S_ISREG(f_stat.st_mode)) {
++    // Allow anonymous kernel FDs (nvmap, dmabuf, sync_fence, eventfd) on Linux 3.10.
++    std::string anon_path;
++    const std::string anon_fd_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
++    if (f_stat.st_mode == 0 ||
++        (android::base::Readlink(anon_fd_path, &anon_path) &&
++         (android::base::StartsWith(anon_path, "anon_inode:") ||
++          android::base::StartsWith(anon_path, "/dev/nv") ||
++          anon_path.find("dmabuf") != std::string::npos))) {
++      return new FileDescriptorInfo(fd);
++    }
+     std::string mode = "Unknown";
+ 
+     if (S_ISDIR(f_stat.st_mode)) {
+@@ -255,6 +271,12 @@ FileDescriptorInfo* FileDescriptorInfo::CreateFromFd(int fd, fail_fn_t fail_fn)
+     fail_fn(std::string("Not whitelisted : ").append(file_path));
+   }
+ 
++  // Tegra K1 graphics/nvmap/mem device FDs cannot be reopened across fork; detach safely.
++  if (file_path == "/dev/mem" || file_path == "/dev/knvmap" ||
++      android::base::StartsWith(file_path, "/dev/nv")) {
++    return new FileDescriptorInfo(fd);
++  }
++
+   // File descriptor flags : currently on FD_CLOEXEC. We can set these
+   // using F_SETFD - we're single threaded at this point of execution so
+   // there won't be any races.
+@@ -437,6 +459,10 @@ void FileDescriptorInfo::DetachSocket(fail_fn_t fail_fn) const {
+     fail_fn(std::string("Failed to open /dev/null: ").append(strerror(errno)));
+   }
+ 
++  if (dev_null_fd == fd) {
++    return;
++  }
++
+   if (dup3(dev_null_fd, fd, O_CLOEXEC) == -1) {
+     fail_fn(android::base::StringPrintf("Failed dup3 on socket descriptor %d: %s",
+                                         fd,

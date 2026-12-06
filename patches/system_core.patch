@@ -1,0 +1,34 @@
+diff --git a/sdcard/sdcard.cpp b/sdcard/sdcard.cpp
+index 2b35819..54b6d6f 100644
+--- a/sdcard/sdcard.cpp
++++ b/sdcard/sdcard.cpp
+@@ -126,6 +126,16 @@ static bool sdcardfs_setup(const std::string& source_path, const std::string& de
+         }
+     }
+ 
++    if (mount(source_path.c_str(), dest_path.c_str(), nullptr, MS_BIND, nullptr) == 0) {
++        LOG(WARNING) << "Mounted via MS_BIND fallback: " << source_path << " -> " << dest_path;
++        chown(source_path.c_str(), fsuid, 1015);
++        chmod(source_path.c_str(), 02777);
++        std::string user0 = source_path + "/0";
++        chown(user0.c_str(), fsuid, 1015);
++        chmod(user0.c_str(), 02777);
++        return true;
++    }
++
+     return false;
+ }
+ 
+@@ -141,10 +151,8 @@ static bool sdcardfs_setup_bind_remount(const std::string& source_path, const st
+ 
+     if (mount(source_path.c_str(), dest_path.c_str(), "none",
+             MS_REMOUNT | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME, opts.c_str()) != 0) {
+-        PLOG(ERROR) << "failed to mount sdcardfs filesystem";
+-        if (umount2(dest_path.c_str(), MNT_DETACH))
+-            PLOG(WARNING) << "Failed to unmount bind";
+-        return false;
++        PLOG(WARNING) << "MS_REMOUNT sdcardfs options unsupported; keeping MS_BIND fallback";
++        return true;
+     }
+ 
+     return true;

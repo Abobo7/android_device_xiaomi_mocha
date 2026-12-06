@@ -1,0 +1,21 @@
+diff --git a/runtime/jit/jit_code_cache.cc b/runtime/jit/jit_code_cache.cc
+index a6aefc4..8c75d74 100644
+--- a/runtime/jit/jit_code_cache.cc
++++ b/runtime/jit/jit_code_cache.cc
+@@ -2241,6 +2241,7 @@ void JitCodeCache::Dump(std::ostream& os) {
+ }
+ 
+ void JitCodeCache::PostForkChildAction(bool is_system_server, bool is_zygote) {
++  UNUSED(is_system_server);
+   if (is_zygote) {
+     // Don't transition if this is for a child zygote.
+     return;
+@@ -2258,7 +2259,7 @@ void JitCodeCache::PostForkChildAction(bool is_system_server, bool is_zygote) {
+   InitializeState(initial_capacity, max_capacity);
+ 
+   std::string error_msg;
+-  if (!InitializeMappings(/* rwx_memory_allowed= */ !is_system_server, is_zygote, &error_msg)) {
++  if (!InitializeMappings(/* rwx_memory_allowed= */ true, is_zygote, &error_msg)) {
+     LOG(WARNING) << "Could not reset JIT state after zygote fork: " << error_msg;
+     return;
+   }

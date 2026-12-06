@@ -1,0 +1,12 @@
+# Android 10 fstab for Xiaomi Mi Pad 1 (mocha) - Merged Dual-System layout
+# Uses native Tegra K1 GPT partition names (APP/CAC/UDA/PST/LNX/SOS/MSC/MDA)
+/dev/block/platform/sdhci-tegra.3/by-name/APP       /system     ext4    ro,barrier=1                                                 wait,first_stage_mount
+/dev/block/platform/sdhci-tegra.3/by-name/CAC       /cache      ext4    noatime,nosuid,nodev,barrier=1,data=ordered                  wait,check
+/dev/block/platform/sdhci-tegra.3/by-name/UDA       /data       ext4    noatime,nosuid,nodev,barrier=1,data=ordered,noauto_da_alloc  wait,check,encryptable=/dev/block/platform/sdhci-tegra.3/by-name/MDA
+/dev/block/platform/sdhci-tegra.3/by-name/PST       /mnt/vendor/persist    ext4    noatime,nosuid,nodev,barrier=1,data=ordered                  wait
+/dev/block/platform/sdhci-tegra.3/by-name/LNX       /boot       emmc    defaults                                                     defaults
+/dev/block/platform/sdhci-tegra.3/by-name/SOS       /recovery   emmc    defaults                                                     defaults
+/dev/block/platform/sdhci-tegra.3/by-name/MSC       /misc       emmc    defaults                                                     defaults
+/dev/block/zram0                                    none        swap    defaults                                                     zramsize=1073741824
+/devices/platform/sdhci-tegra.2/mmc_host/mmc1*      auto        auto    defaults                                                     voldmanaged=sdcard1:auto
+/devices/platform/tegra-ehci.0*                     auto        auto    defaults                                                     voldmanaged=usbdisk:auto

@@ -1,0 +1,35 @@
+cc_library_shared {
+    name: "libshim_mocha",
+    srcs: ["libshim_mocha.cpp", "libshim_camera_metadata.cpp"],
+    shared_libs: [
+        "liblog",
+        "libutils",
+        "libui",
+        "libnativewindow",
+        "libcamera_metadata",
+    ],
+    vendor: true,
+    compile_multilib: "32",
+}
+
+cc_library_shared {
+    name: "libnvcpl",
+    srcs: ["libnvcpl.c"],
+    vendor: true,
+    compile_multilib: "32",
+}
+
+cc_library_shared {
+    name: "libpowerservice_client",
+    srcs: ["libpowerservice_client.cpp"],
+    vendor: true,
+    compile_multilib: "32",
+}
+
+cc_library_shared {
+    name: "libbeautify",
+    srcs: ["libbeautify.cpp"],
+    vendor: true,
+    compile_multilib: "32",
+}
+

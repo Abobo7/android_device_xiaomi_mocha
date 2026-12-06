@@ -1,0 +1,15 @@
+diff --git a/linker/linker.cpp b/linker/linker.cpp
+index 6941fde..344a1e1 100644
+--- a/linker/linker.cpp
++++ b/linker/linker.cpp
+@@ -1210,7 +1210,9 @@ static int open_library(android_namespace_t* ns,
+       }
+     }
+ 
+-    return fd;
++    if (fd != -1 || name[0] == '/') {
++      return fd;
++    }
+   }
+ 
+   // Otherwise we try LD_LIBRARY_PATH first, and fall back to the default library path

@@ -1,0 +1,5 @@
+/vendor/bin/touch_fusion        u:object_r:hal_graphics_composer_default_exec:s0
+/vendor/bin/tlk_daemon          u:object_r:tee_exec:s0
+/vendor/bin/ussrd               u:object_r:hal_power_default_exec:s0
+/vendor/bin/powerservice        u:object_r:hal_power_default_exec:s0
+/persist            u:object_r:rootfs:s0

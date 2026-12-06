@@ -1,0 +1,38 @@
+diff --git a/FsCrypt.cpp b/FsCrypt.cpp
+index 76a02ba..a17fb04 100644
+--- a/FsCrypt.cpp
++++ b/FsCrypt.cpp
+@@ -779,7 +779,7 @@ bool fscrypt_unlock_user_key(userid_t user_id, int serial, const std::string& to
+         // back into a known-good state.
+         if (!emulated_unlock(android::vold::BuildDataSystemCePath(user_id), 0771) ||
+             !emulated_unlock(android::vold::BuildDataMiscCePath(user_id), 01771) ||
+-            !emulated_unlock(android::vold::BuildDataMediaCePath("", user_id), 0770) ||
++            !emulated_unlock(android::vold::BuildDataMediaCePath("", user_id), 02777) ||
+             !emulated_unlock(android::vold::BuildDataUserCePath("", user_id), 0771)) {
+             LOG(ERROR) << "Failed to unlock user " << user_id;
+             return false;
+@@ -878,7 +878,9 @@ bool fscrypt_prepare_user_storage(const std::string& volume_uuid, userid_t user_
+             if (!prepare_dir(misc_ce_path, 01771, AID_SYSTEM, AID_MISC)) return false;
+             if (!prepare_dir(vendor_ce_path, 0771, AID_ROOT, AID_ROOT)) return false;
+         }
+-        if (!prepare_dir(media_ce_path, 0770, AID_MEDIA_RW, AID_MEDIA_RW)) return false;
++        if (!prepare_dir(media_ce_path, 02777, AID_MEDIA_RW, AID_SDCARD_RW)) return false;
++        chown(media_ce_path.c_str(), AID_MEDIA_RW, AID_SDCARD_RW);
++        chmod(media_ce_path.c_str(), 02777);
+         if (!prepare_dir(user_ce_path, 0771, AID_SYSTEM, AID_SYSTEM)) return false;
+ 
+         if (fscrypt_is_native()) {
+diff --git a/VolumeManager.cpp b/VolumeManager.cpp
+index 7573877..056421d 100644
+--- a/VolumeManager.cpp
++++ b/VolumeManager.cpp
+@@ -373,7 +373,8 @@ int VolumeManager::linkPrimary(userid_t userId) {
+     std::string source(mPrimary->getPath());
+     if (mPrimary->isEmulated()) {
+         source = StringPrintf("%s/%d", source.c_str(), userId);
+-        fs_prepare_dir(source.c_str(), 0755, AID_ROOT, AID_ROOT);
++        fs_prepare_dir(source.c_str(), 02777, AID_MEDIA_RW, AID_SDCARD_RW);
++        chmod(source.c_str(), 02777);
+     }
+ 
+     std::string target(StringPrintf("/mnt/user/%d/primary", userId));

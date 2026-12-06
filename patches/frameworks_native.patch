@@ -1,0 +1,17 @@
+diff --git a/opengl/libs/EGL/egl_platform_entries.cpp b/opengl/libs/EGL/egl_platform_entries.cpp
+index a3bb6de..f241b7d 100644
+--- a/opengl/libs/EGL/egl_platform_entries.cpp
++++ b/opengl/libs/EGL/egl_platform_entries.cpp
+@@ -2187,6 +2187,12 @@ ReturnType eglWaitSyncTmpl(EGLDisplay dpy, EGLSyncKHR sync, EGLint flags,
+     if (cnx->dso && eglWaitSyncFunc) {
+         result = eglWaitSyncFunc(dp->disp.dpy, sync, flags);
+     }
++    if (result == EGL_FALSE && cnx->dso && cnx->egl.eglClientWaitSyncKHR) {
++        egl_tls_t::clearError();
++        if (cnx->egl.eglClientWaitSyncKHR(dp->disp.dpy, sync, 0, EGL_FOREVER_KHR) != EGL_FALSE) {
++            result = EGL_TRUE;
++        }
++    }
+     return result;
+ }
+ 

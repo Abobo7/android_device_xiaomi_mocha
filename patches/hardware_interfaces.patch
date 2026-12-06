@@ -1,0 +1,335 @@
+diff --git a/camera/common/1.0/default/CameraModule.cpp b/camera/common/1.0/default/CameraModule.cpp
+index 467c121..84b042d 100644
+--- a/camera/common/1.0/default/CameraModule.cpp
++++ b/camera/common/1.0/default/CameraModule.cpp
+@@ -36,6 +36,47 @@ void CameraModule::deriveCameraCharacteristicsKeys(
+     Vector<int32_t> derivedCharKeys;
+     Vector<int32_t> derivedRequestKeys;
+     Vector<int32_t> derivedResultKeys;
++    // Keys added in HAL3.2 (needed for KitKat HAL3.0 devices)
++    if (deviceVersion < CAMERA_DEVICE_API_VERSION_3_2) {
++        if (!chars.exists(ANDROID_REQUEST_AVAILABLE_CAPABILITIES)) {
++            uint8_t cap = ANDROID_REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE;
++            chars.update(ANDROID_REQUEST_AVAILABLE_CAPABILITIES, &cap, 1);
++            derivedCharKeys.push(ANDROID_REQUEST_AVAILABLE_CAPABILITIES);
++        }
++        if (!chars.exists(ANDROID_SYNC_MAX_LATENCY)) {
++            int32_t lat = ANDROID_SYNC_MAX_LATENCY_UNKNOWN;
++            chars.update(ANDROID_SYNC_MAX_LATENCY, &lat, 1);
++            derivedCharKeys.push(ANDROID_SYNC_MAX_LATENCY);
++        }
++        if (!chars.exists(ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS)) {
++            Vector<int32_t> cfgs;
++            Vector<int64_t> minDurs;
++            Vector<int64_t> stallDurs;
++            auto addSizes = [&](int32_t fmt, uint32_t sizeTag, int64_t stallNs) {
++                camera_metadata_entry e = chars.find(sizeTag);
++                for (size_t i = 0; i + 1 < e.count; i += 2) {
++                    int32_t w = e.data.i32[i], h = e.data.i32[i + 1];
++                    if (w <= 0 || h <= 0) continue;
++                    cfgs.push(fmt); cfgs.push(w); cfgs.push(h);
++                    cfgs.push(ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT);
++                    minDurs.push(fmt); minDurs.push(w); minDurs.push(h); minDurs.push(33333333LL);
++                    stallDurs.push(fmt); stallDurs.push(w); stallDurs.push(h); stallDurs.push(stallNs);
++                }
++            };
++            addSizes(HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED, ANDROID_SCALER_AVAILABLE_PROCESSED_SIZES, 0);
++            addSizes(HAL_PIXEL_FORMAT_YCbCr_420_888, ANDROID_SCALER_AVAILABLE_PROCESSED_SIZES, 0);
++            addSizes(HAL_PIXEL_FORMAT_BLOB, ANDROID_SCALER_AVAILABLE_JPEG_SIZES, 333333333LL);
++            if (!cfgs.isEmpty()) {
++                chars.update(ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS, cfgs.array(), cfgs.size());
++                chars.update(ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS, minDurs.array(), minDurs.size());
++                chars.update(ANDROID_SCALER_AVAILABLE_STALL_DURATIONS, stallDurs.array(), stallDurs.size());
++                derivedCharKeys.push(ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS);
++                derivedCharKeys.push(ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS);
++                derivedCharKeys.push(ANDROID_SCALER_AVAILABLE_STALL_DURATIONS);
++            }
++        }
++    }
++
+     // Keys added in HAL3.3
+     if (deviceVersion < CAMERA_DEVICE_API_VERSION_3_3) {
+         Vector<uint8_t> controlModes;
+diff --git a/camera/device/3.2/default/CameraDevice.cpp b/camera/device/3.2/default/CameraDevice.cpp
+index 4f85b58..1a94847 100644
+--- a/camera/device/3.2/default/CameraDevice.cpp
++++ b/camera/device/3.2/default/CameraDevice.cpp
+@@ -48,7 +48,7 @@ CameraDevice::CameraDevice(
+     }
+ 
+     mDeviceVersion = mModule->getDeviceVersion(mCameraIdInt);
+-    if (mDeviceVersion < CAMERA_DEVICE_API_VERSION_3_2) {
++    if (mDeviceVersion < CAMERA_DEVICE_API_VERSION_3_0) {
+         ALOGE("%s: Camera id %s does not support HAL3.2+",
+                 __FUNCTION__, mCameraId.c_str());
+         mInitFail = true;
+@@ -221,7 +221,7 @@ Return<void> CameraDevice::open(const sp<ICameraDeviceCallback>& callback,
+         }
+ 
+         /** Cross-check device version */
+-        if (device->common.version < CAMERA_DEVICE_API_VERSION_3_2) {
++        if (device->common.version < CAMERA_DEVICE_API_VERSION_3_0) {
+             ALOGE("%s: Could not open camera: "
+                     "Camera device should be at least %x, reports %x instead",
+                     __FUNCTION__,
+diff --git a/camera/device/3.2/default/CameraDeviceSession.cpp b/camera/device/3.2/default/CameraDeviceSession.cpp
+index 99cdccb..7af28d0 100644
+--- a/camera/device/3.2/default/CameraDeviceSession.cpp
++++ b/camera/device/3.2/default/CameraDeviceSession.cpp
+@@ -1069,6 +1069,7 @@ Return<void> CameraDeviceSession::configureStreams(
+     }
+ 
+     ATRACE_BEGIN("camera3->configure_streams");
++    mRegisteredBuffers.clear();
+     status_t ret = mDevice->ops->configure_streams(mDevice, &stream_list);
+     ATRACE_END();
+ 
+@@ -1255,7 +1256,53 @@ Status CameraDeviceSession::processOneCaptureRequest(const CaptureRequest& reque
+ 
+     ATRACE_ASYNC_BEGIN("frame capture", request.frameNumber);
+     ATRACE_BEGIN("camera3->process_capture_request");
++    if (mDeviceVersion < CAMERA_DEVICE_API_VERSION_3_2 &&
++            mDevice->ops->register_stream_buffers != nullptr) {
++        for (size_t i = 0; i < numOutputBufs; i++) {
++            int sid = request.outputBuffers[i].streamId;
++            buffer_handle_t* bufPtr = outHalBufs[i].buffer;
++            auto& regVec = mRegisteredBuffers[sid];
++            if (bufPtr != nullptr &&
++                    std::find(regVec.begin(), regVec.end(), bufPtr) == regVec.end()) {
++                regVec.push_back(bufPtr);
++                camera3_stream_buffer_set_t bufSet = {
++                    outHalBufs[i].stream,
++                    static_cast<uint32_t>(regVec.size()),
++                    regVec.data()
++                };
++                status_t regRet = mDevice->ops->register_stream_buffers(mDevice, &bufSet);
++                if (regRet != OK) {
++                    regVec.pop_back();
++                    ALOGW("%s: HAL 3.0 register_stream_buffers(stream %d, n=%zu) returned %d",
++                            __FUNCTION__, sid, regVec.size() + 1, regRet);
++                }
++            }
++        }
++    }
++    ::android::hardware::camera::common::V1_0::helper::CameraMetadata frontCropOverride;
++    bool frontCropApplied = false;
++    if (mDeviceVersion < CAMERA_DEVICE_API_VERSION_3_2 && halRequest.settings != nullptr) {
++        auto facing = mDeviceInfo.find(ANDROID_LENS_FACING);
++        auto active = mDeviceInfo.find(ANDROID_SENSOR_INFO_ACTIVE_ARRAY_SIZE);
++        if (facing.count > 0 && facing.data.u8[0] == ANDROID_LENS_FACING_FRONT &&
++                active.count >= 4 && active.data.i32[2] == 2592 && active.data.i32[3] == 1944) {
++            camera_metadata_ro_entry crop;
++            bool needInset = (find_camera_metadata_ro_entry(
++                    halRequest.settings, ANDROID_SCALER_CROP_REGION, &crop) != 0) ||
++                    (crop.count >= 4 && crop.data.i32[0] < 24 && crop.data.i32[2] >= 2544);
++            if (needInset) {
++                frontCropOverride = halRequest.settings;
++                int32_t insetCrop[4] = {24, 18, 2544, 1908};
++                frontCropOverride.update(0x000f0000u /* KK ANDROID_SCALER_CROP_REGION */, insetCrop, 4);
++                halRequest.settings = frontCropOverride.getAndLock();
++                frontCropApplied = true;
++            }
++        }
++    }
+     status_t ret = mDevice->ops->process_capture_request(mDevice, &halRequest);
++    if (frontCropApplied) {
++        frontCropOverride.unlock(halRequest.settings);
++    }
+     ATRACE_END();
+     if (aeCancelTriggerNeeded) {
+         settingsOverride.unlock(halRequest.settings);
+@@ -1287,7 +1334,7 @@ Return<Status> CameraDeviceSession::flush()  {
+     Status status = initStatus();
+     if (status == Status::OK) {
+         // Flush is always supported on device 3.1 or later
+-        status_t ret = mDevice->ops->flush(mDevice);
++        status_t ret = mDevice->ops->flush ? mDevice->ops->flush(mDevice) : OK;
+         if (ret != OK) {
+             status = Status::INTERNAL_ERROR;
+         }
+@@ -1566,6 +1613,27 @@ void CameraDeviceSession::sProcessCaptureResult(
+     CameraDeviceSession *d =
+             const_cast<CameraDeviceSession*>(static_cast<const CameraDeviceSession*>(cb));
+ 
++    camera3_capture_result v30Result = {};
++    if (d->mDeviceVersion < CAMERA_DEVICE_API_VERSION_3_2) {
++        v30Result.frame_number = hal_result->frame_number;
++        v30Result.result = hal_result->result;
++        v30Result.num_output_buffers = hal_result->num_output_buffers;
++        v30Result.output_buffers = hal_result->output_buffers;
++        v30Result.input_buffer = nullptr;
++        if (v30Result.result != nullptr) {
++            camera_metadata_ro_entry tsEntry;
++            if (find_camera_metadata_ro_entry(v30Result.result,
++                    ANDROID_SENSOR_TIMESTAMP, &tsEntry) != 0) {
++                v30Result.partial_result = (d->mNumPartialResults > 1) ? 1 : d->mNumPartialResults;
++            } else {
++                v30Result.partial_result = d->mNumPartialResults;
++            }
++        } else {
++            v30Result.partial_result = 0;
++        }
++        hal_result = &v30Result;
++    }
++
+     CaptureResult result = {};
+     camera3_capture_result shadowResult;
+     bool handlePhysCam = (d->mDeviceVersion >= CAMERA_DEVICE_API_VERSION_3_5);
+diff --git a/camera/device/3.2/default/CameraDeviceSession.h b/camera/device/3.2/default/CameraDeviceSession.h
+index a96c245..f496e65 100644
+--- a/camera/device/3.2/default/CameraDeviceSession.h
++++ b/camera/device/3.2/default/CameraDeviceSession.h
+@@ -26,6 +26,7 @@
+ #include <deque>
+ #include <map>
+ #include <unordered_map>
++#include <unordered_set>
+ #include "CameraMetadata.h"
+ #include "HandleImporter.h"
+ #include "hardware/camera3.h"
+@@ -150,6 +151,7 @@ protected:
+     uint32_t mNumPartialResults;
+     // Stream ID -> Camera3Stream cache
+     std::map<int, Camera3Stream> mStreamMap;
++    std::unordered_map<int, std::vector<buffer_handle_t*>> mRegisteredBuffers;
+ 
+     mutable Mutex mInflightLock; // protecting mInflightBuffers and mCirculatingBuffers
+     // (streamID, frameNumber) -> inflight buffer cache
+diff --git a/camera/provider/2.4/default/LegacyCameraProviderImpl_2_4.cpp b/camera/provider/2.4/default/LegacyCameraProviderImpl_2_4.cpp
+index 4cff1b7..76956ef 100644
+--- a/camera/provider/2.4/default/LegacyCameraProviderImpl_2_4.cpp
++++ b/camera/provider/2.4/default/LegacyCameraProviderImpl_2_4.cpp
+@@ -84,7 +84,7 @@ void LegacyCameraProviderImpl_2_4::addDeviceNames(int camera_id, CameraDeviceSta
+     if (cam_new) {
+         mCallbacks->cameraDeviceStatusChange(deviceNamePair.second, status);
+     }
+-    if (deviceVersion >= CAMERA_DEVICE_API_VERSION_3_2 &&
++    if (deviceVersion >= CAMERA_DEVICE_API_VERSION_3_0 &&
+             mModule->isOpenLegacyDefined()) {
+         // try open_legacy to see if it actually works
+         struct hw_device_t* halDev = nullptr;
+@@ -118,7 +118,7 @@ void LegacyCameraProviderImpl_2_4::removeDeviceNames(int camera_id)
+                                          getHidlDeviceName(cameraIdStr, deviceVersion));
+     mCameraDeviceNames.remove(deviceNamePair);
+     mCallbacks->cameraDeviceStatusChange(deviceNamePair.second, CameraDeviceStatus::NOT_PRESENT);
+-    if (deviceVersion >= CAMERA_DEVICE_API_VERSION_3_2 &&
++    if (deviceVersion >= CAMERA_DEVICE_API_VERSION_3_0 &&
+         mModule->isOpenLegacyDefined() && mOpenLegacySupported[cameraIdStr]) {
+ 
+         deviceNamePair = std::make_pair(cameraIdStr,
+@@ -226,6 +226,8 @@ std::string LegacyCameraProviderImpl_2_4::getHidlDeviceName(
+         std::string cameraId, int deviceVersion) {
+     // Maybe consider create a version check method and SortedVec to speed up?
+     if (deviceVersion != CAMERA_DEVICE_API_VERSION_1_0 &&
++            deviceVersion != CAMERA_DEVICE_API_VERSION_3_0 &&
++            deviceVersion != CAMERA_DEVICE_API_VERSION_3_1 &&
+             deviceVersion != CAMERA_DEVICE_API_VERSION_3_2 &&
+             deviceVersion != CAMERA_DEVICE_API_VERSION_3_3 &&
+             deviceVersion != CAMERA_DEVICE_API_VERSION_3_4 &&
+@@ -354,6 +356,8 @@ int LegacyCameraProviderImpl_2_4::checkCameraVersion(int id, camera_info info) {
+         // Verify the device version is in the supported range
+         switch (info.device_version) {
+             case CAMERA_DEVICE_API_VERSION_1_0:
++            case CAMERA_DEVICE_API_VERSION_3_0:
++            case CAMERA_DEVICE_API_VERSION_3_1:
+             case CAMERA_DEVICE_API_VERSION_3_2:
+             case CAMERA_DEVICE_API_VERSION_3_3:
+             case CAMERA_DEVICE_API_VERSION_3_4:
+@@ -376,8 +380,6 @@ int LegacyCameraProviderImpl_2_4::checkCameraVersion(int id, camera_info info) {
+                 break;
+             case CAMERA_DEVICE_API_VERSION_2_0:
+             case CAMERA_DEVICE_API_VERSION_2_1:
+-            case CAMERA_DEVICE_API_VERSION_3_0:
+-            case CAMERA_DEVICE_API_VERSION_3_1:
+                 // no longer supported
+             default:
+                 ALOGE("%s: Device %d has HAL version %x, which is not supported",
+diff --git a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+index 913561b..b39516f 100644
+--- a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
++++ b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+@@ -2,7 +2,7 @@ service vendor.camera-provider-2-4 /vendor/bin/hw/android.hardware.camera.provid
+     interface android.hardware.camera.provider@2.4::ICameraProvider legacy/0
+     class hal
+     user cameraserver
+-    group audio camera input drmrpc
++    group audio camera media input drmrpc
+     ioprio rt 4
+     capabilities SYS_NICE
+     writepid /dev/cpuset/camera-daemon/tasks /dev/stune/top-app/tasks
+diff --git a/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp b/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp
+index 3d138f7..1361f49 100644
+--- a/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp
++++ b/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp
+@@ -29,6 +29,7 @@
+ #include <cstdlib>
+ #include <sstream>
+ 
++#include <cutils/properties.h>
+ #include <hardware/hwcomposer.h>
+ #include <log/log.h>
+ #include <utils/Trace.h>
+@@ -2048,6 +2049,12 @@ const sp<MiniFence>& HWC2On1Adapter::Layer::getReleaseFence() const {
+ void HWC2On1Adapter::Layer::applyState(hwc_layer_1_t& hwc1Layer) {
+     applyCommonState(hwc1Layer);
+     applyCompositionType(hwc1Layer);
++    if ((hwc1Layer.flags & HWC_SKIP_LAYER) != 0 &&
++            property_get_bool("ro.hwc.force_client_composition", false)) {
++        hwc1Layer.handle = nullptr;
++        hwc1Layer.acquireFenceFd = -1;
++        return;
++    }
+     switch (mCompositionType) {
+         case Composition::SolidColor : applySolidColorState(hwc1Layer); break;
+         case Composition::Sideband : applySidebandState(hwc1Layer); break;
+@@ -2186,7 +2193,9 @@ void HWC2On1Adapter::Layer::applyCompositionType(hwc_layer_1_t& hwc1Layer) {
+     // HWC1 never supports color transforms or dataspaces and only sometimes
+     // supports plane alpha (depending on the version). These require us to drop
+     // some or all layers to client composition.
+-    if (mHasUnsupportedPlaneAlpha || mDisplay.hasColorTransform() ||
++    static const bool sForceClient =
++            property_get_bool("ro.hwc.force_client_composition", false);
++    if (sForceClient || mHasUnsupportedPlaneAlpha || mDisplay.hasColorTransform() ||
+             hasUnsupportedBackgroundColor()) {
+         hwc1Layer.compositionType = HWC_FRAMEBUFFER;
+         hwc1Layer.flags = HWC_SKIP_LAYER;
+diff --git a/sensors/1.0/default/Sensors.cpp b/sensors/1.0/default/Sensors.cpp
+index 1100dd6..97852a3 100644
+--- a/sensors/1.0/default/Sensors.cpp
++++ b/sensors/1.0/default/Sensors.cpp
+@@ -95,7 +95,7 @@ Sensors::Sensors()
+ 
+     // Require all the old HAL APIs to be present except for injection, which
+     // is considered optional.
+-    CHECK_GE(getHalDeviceVersion(), SENSORS_DEVICE_API_VERSION_1_3);
++    CHECK_GE(getHalDeviceVersion(), SENSORS_DEVICE_API_VERSION_1_0);
+ 
+     if (getHalDeviceVersion() == SENSORS_DEVICE_API_VERSION_1_4) {
+         if (mSensorDevice->inject_sensor_data == nullptr) {
+@@ -235,6 +235,13 @@ Return<Result> Sensors::batch(
+         int32_t sensor_handle,
+         int64_t sampling_period_ns,
+         int64_t max_report_latency_ns) {
++    if (getHalDeviceVersion() < SENSORS_DEVICE_API_VERSION_1_3) {
++        return ResultFromStatus(
++                mSensorDevice->setDelay(
++                    reinterpret_cast<sensors_poll_device_t *>(mSensorDevice),
++                    sensor_handle,
++                    sampling_period_ns));
++    }
+     return ResultFromStatus(
+             mSensorDevice->batch(
+                 mSensorDevice,
+diff --git a/sensors/1.0/default/android.hardware.sensors@1.0-service.rc b/sensors/1.0/default/android.hardware.sensors@1.0-service.rc
+index db340af..15d8c3f 100644
+--- a/sensors/1.0/default/android.hardware.sensors@1.0-service.rc
++++ b/sensors/1.0/default/android.hardware.sensors@1.0-service.rc
+@@ -1,6 +1,5 @@
+ service vendor.sensors-hal-1-0 /vendor/bin/hw/android.hardware.sensors@1.0-service
+     class hal
+-    user system
+-    group system wakelock uhid
+-    capabilities BLOCK_SUSPEND
++    user root
++    group system input wakelock uhid
+     rlimit rtprio 10 10

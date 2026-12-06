@@ -1,0 +1,34 @@
+# Display & GPU (NVIDIA Tegra K1 Kepler GK20A, 1536x2048 @ 320 DPI)
+ro.sf.lcd_density=320
+ro.opengles.version=196609
+debug.hwui.renderer=opengl
+ro.hardware.egl=tegra
+ro.hardware.gralloc=tegra
+ro.hardware.hwcomposer=tegra
+persist.tegra.nvmmlite=1
+persist.tegra.compositor=glcomposer
+
+# Wi-Fi
+wifi.interface=wlan0
+
+# Memory optimization (2GB RAM tablet)
+ro.config.low_ram=false
+dalvik.vm.heapstartsize=8m
+dalvik.vm.heapgrowthlimit=192m
+dalvik.vm.heapsize=384m
+dalvik.vm.heaptargetutilization=0.75
+dalvik.vm.heapminfree=512k
+dalvik.vm.heapmaxfree=8m
+
+# Audio
+ro.config.media_vol_steps=25
+
+# Tegra K1 uses nvmap (no /dev/ion); use OMX/Stagefright instead of CCodec ION
+debug.stagefright.ccodec=0
+
+# Tegra K1 KitKat GL driver must not be preloaded in zygote before fork
+ro.zygote.disable_gl_preload=true
+# Kernel 3.10 uses FUSE instead of sdcardfs
+ro.sys.sdcardfs=false
+persist.service.bdroid.bdaddr=22:22:67:c6:69:73
+ro.hwc.force_client_composition=true

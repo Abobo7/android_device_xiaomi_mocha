@@ -1,0 +1,12 @@
+diff --git a/media/codec2/vndk/C2AllocatorIon.cpp b/media/codec2/vndk/C2AllocatorIon.cpp
+index f7b78e3..f6d72e6 100644
+--- a/media/codec2/vndk/C2AllocatorIon.cpp
++++ b/media/codec2/vndk/C2AllocatorIon.cpp
+@@ -535,6 +535,7 @@ void C2AllocatorIon::setUsageMapper(
+     mUsageMapperCache.clear();
+     mUsageMapperLru.clear();
+     mUsageMapper = mapper;
++    if (!mTraits) return;
+     Traits traits = {
+         mTraits->name, mTraits->id, LINEAR,
+         C2MemoryUsage(minUsage), C2MemoryUsage(maxUsage)

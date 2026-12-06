@@ -1,0 +1,13 @@
+diff --git a/server/RouteController.cpp b/server/RouteController.cpp
+index 2bbc0d6..49bd749 100644
+--- a/server/RouteController.cpp
++++ b/server/RouteController.cpp
+@@ -400,6 +400,8 @@ WARN_UNUSED_RESULT int modifyIpRoute(uint16_t action, uint32_t table, const char
+         .rtm_family = family,
+         .rtm_dst_len = prefixLength,
+         .rtm_scope = static_cast<uint8_t>(nexthop ? RT_SCOPE_UNIVERSE : RT_SCOPE_LINK),
++        .rtm_flags = static_cast<unsigned>(
++            (family == AF_INET && nexthop && interface != OIF_NONE) ? RTNH_F_ONLINK : 0),
+     };
+ 
+     rtattr rtaDst     = { U16_RTA_LENGTH(rawLength), RTA_DST };

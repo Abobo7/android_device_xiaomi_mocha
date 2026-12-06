@@ -1,0 +1,19 @@
+diff --git a/bcmdhd/wifi_hal/wifi_hal.cpp b/bcmdhd/wifi_hal/wifi_hal.cpp
+index 508268e..b2b7a0b 100644
+--- a/bcmdhd/wifi_hal/wifi_hal.cpp
++++ b/bcmdhd/wifi_hal/wifi_hal.cpp
+@@ -299,10 +299,12 @@ wifi_error wifi_initialize(wifi_handle *handle)
+         return WIFI_ERROR_NOT_AVAILABLE;
+     }
+ 
++    if (wifi_add_membership(*handle, "vendor") < 0) {
++        ALOGW("Optional nl80211 vendor group not available; continuing without vendor events");
++    }
+     if ((wifi_add_membership(*handle, "scan") < 0) ||
+         (wifi_add_membership(*handle, "mlme")  < 0) ||
+-        (wifi_add_membership(*handle, "regulatory") < 0) ||
+-        (wifi_add_membership(*handle, "vendor") < 0)) {
++        (wifi_add_membership(*handle, "regulatory") < 0)) {
+         ALOGE("Add membership failed");
+         nl_socket_free(cmd_sock);
+         nl_socket_free(event_sock);
